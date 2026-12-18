@@ -1,12 +1,12 @@
 # Crocro - Cross-Browser Chat Extension
 
-A private, real-time messaging extension for Chrome and Firefox that enables secure communication between two people using relay messaging with WebRTC fallback.
+A private, real-time messaging extension for Chrome and Firefox that enables secure communication between two people using WebRTC when available and a WebSocket relay on Cloudflare Workers.
 
 ## Features
 
 - **Cross-browser compatibility**: Works on both Chrome and Firefox
-- **Real-time messaging**: WebSocket relay with WebRTC fallback for optimal performance
-- **Private by default**: Messages relay through your own server
+- **Real-time messaging**: WebSocket relay while direct WebRTC is unavailable
+- **Idle connections** stay open during Durable Object hibernation
 - **Instant connection**: No complex WebRTC negotiation delays
 - **Local storage**: IndexedDB for message history and session persistence
 - **Responsive UI**: Clean, modern interface built with React
@@ -24,37 +24,25 @@ A private, real-time messaging extension for Chrome and Firefox that enables sec
     /options        # Settings page
     /lib            # Core libraries (signaling, WebRTC, storage)
     /assets         # Icons and static resources
-  /server           # WebSocket signaling and relay server
+  /worker           # Cloudflare WebSocket signaling and relay, one Durable Object per room
+  /server           # Optional local Node.js relay
   /tests            # Playwright E2E tests
 ```
 
 ## Quick Start (Local Development)
 
-### Prerequisites
+Use Node.js 24+ and npm. From the project root, start the local Cloudflare emulator.
 
-- Node.js 18+ and npm
-- Chrome or Firefox for testing
-
-### 1. Setup and Start Server
-
-```bash
-# Install dependencies
-npm install
-cd server && npm install
-
-# Start the signaling server
-npm run dev
+```sh
+npm ci
+npx wrangler@4 dev --config worker/wrangler.jsonc --local --port 8787
 ```
-Server runs on `http://localhost:8080` and `https://localhost:8443`
 
-### 2. Build and Load Extension
+In a second terminal, build for your browser. Each command replaces `dist/`.
 
-```bash
-# Build extension
-npm run build
-
-# For Firefox: Accept certificate first
-# Go to https://localhost:8443/health and accept the security warning
+```sh
+VITE_SIGNALING_URL=ws://127.0.0.1:8787 npm run build:chrome
+VITE_SIGNALING_URL=ws://127.0.0.1:8787 npm run build:firefox
 ```
 
 **Load in Chrome:**
@@ -66,142 +54,30 @@ npm run build
 1. Open `about:debugging#/runtime/this-firefox`
 2. Click "Load Temporary Add-on" → Select any file in `dist/`
 
-### 3. Test Locally
+### Test locally
 1. Click extension icon → "Create Room" 
 2. Open second browser → "Join Room" with the code
 3. Start chatting instantly!
 
 ---
 
-## 🚀 Production Deployment (For Remote Friends)
+## Deploy on Cloudflare Workers Free
 
-To use this with friends over the internet, you need to deploy the server online.
+Use a Workers Free account with a workers.dev subdomain. The Worker uses a SQLite-backed Durable Object per room. It stores membership on WebSocket attachments and keeps no server-side message history. The [free plan has daily limits](https://developers.cloudflare.com/durable-objects/platform/pricing/). Exceeding a limit can interrupt chat until the quota resets.
 
-### Option 1: Render (Recommended - Easy & Free)
+```sh
+npx wrangler@4 login
+npx wrangler@4 deploy --config worker/wrangler.jsonc
+```
 
-1. **Create Render Account**: Sign up at [render.com](https://render.com)
+Set `VITE_SIGNALING_URL` in `.env.production.local` to the deployed URL with a `wss://` prefix. For example, use `VITE_SIGNALING_URL=wss://crocro-chat.example.workers.dev`. This local file stays out of Git. Rebuild both extensions with `npm run package`. Both people need builds using the same relay.
 
-2. **Push to GitHub**: 
-   ```bash
-   # Make sure your server code is on GitHub
-   git add .
-   git commit -m "Add server for deployment"
-   git push origin main
-   ```
-
-3. **Deploy on Render**:
-   - Go to [render.com/dashboard](https://render.com/dashboard)
-   - Click "New +" → "Web Service"
-   - Connect your GitHub repository
-   - Select the `server` folder as root directory
-   - Choose "Node" environment
-   - Click "Create Web Service"
-
-4. **Get Your Server URL**: Render will give you a URL like `https://your-app.onrender.com`
-
-5. **Update Environment**:
-   ```bash
-   # In your .env file
-   VITE_SIGNALING_URL=wss://your-app.onrender.com
-   ```
-
-6. **Rebuild Extension**:
-   ```bash
-   npm run build
-   ```
-
-7. **Share with Friends**: Send them the built extension files and loading instructions
-
-### Option 2: Fly.io (Good Free Alternative)
-
-1. **Install Fly CLI**:
-   ```bash
-   # Install Fly CLI
-   curl -L https://fly.io/install.sh | sh
-   
-   # Login to Fly
-   fly auth login
-   ```
-
-2. **Deploy Server**:
-   ```bash
-   cd server
-   fly launch --no-deploy
-   # Follow prompts, then:
-   fly deploy
-   ```
-
-3. **Update Environment**:
-   ```bash
-   # In your .env file  
-   VITE_SIGNALING_URL=wss://your-app.fly.dev
-   ```
-
-### Option 3: Railway (Paid - $5/month)
-
-1. **Note**: Railway no longer has a free tier, requires $5/month minimum
-
-2. **Deploy if Budget Allows**:
-   ```bash
-   # Install Railway CLI
-   npm install -g @railway/cli
-   
-   # Login and deploy
-   railway login
-   cd server && railway deploy
-   ```
-
-### Option 4: Your Own VPS/Server
-
-1. **Server Requirements**:
-   - Node.js 18+
-   - PM2 for process management
-   - SSL certificate (Let's Encrypt recommended)
-   - Port 443 open for WSS
-
-2. **Deploy Server**:
-   ```bash
-   # On your server
-   git clone <your-repo>
-   cd crocro/server
-   npm install --production
-   
-   # Generate SSL certificate (Let's Encrypt)
-   certbot --nginx -d yourdomain.com
-   
-   # Update server.js to use your SSL certificates
-   # Start with PM2
-   pm2 start server.js --name crocro-server
-   pm2 save
-   pm2 startup
-   ```
-
-3. **Update Environment**:
-   ```bash
-   # In your .env file
-   VITE_SIGNALING_URL=wss://yourdomain.com
-   ```
-
-### Option 5: Cloudflare Tunnels (Advanced)
-
-1. **Install Cloudflare Tunnel**:
-   ```bash
-   # Install cloudflared
-   # Run your local server
-   cd server && npm run dev
-   
-   # In another terminal, create tunnel
-   cloudflared tunnel --url http://localhost:8080
-   ```
-
-2. **Use the tunnel URL** in your `.env` file
-
----
+Run the client tests with `npm test -- --run src/lib/signaling.test.ts`. Test the full room flow with `node tests/worker.mjs` against the local emulator, or pass your deployed WebSocket URL as the first argument. Set `IDLE_MS=180000` to test a three-minute pause.
 
 ## 📦 Distributing to Friends
 
 ### Method 1: Send Built Files
-1. Build extension: `npm run build`
+1. Run `npm run build:chrome` or `npm run build:firefox` for the recipient’s browser.
 2. Zip the `dist/` folder
 3. Send to friends with loading instructions above
 
@@ -236,30 +112,15 @@ VITE_TURN_PASSWORD=""
 - `npm run test:e2e` - E2E tests
 - `npm run lint` - ESLint
 
-### Server Commands  
-- `cd server && npm run dev` - Development server
-- `curl https://your-server.com/health` - Health check
-- `curl https://your-server.com/rooms` - List rooms
+### Connection behavior
 
-## How It Works
+The Worker routes each WebSocket to a room using the requested subprotocol. It handles heartbeat replies during hibernation. If the connection drops, the extension rejoins with its session identifier before sending again. A full browser restart still requires selecting a saved room. Messages sent while a peer is offline are not queued on the server.
 
-1. **Connection**: Smart fallback tries WSS first (Firefox), then WS (Chrome)
-2. **Relay Mode**: Messages go through your server instantly (default)
-3. **WebRTC Fallback**: Attempts peer-to-peer upgrade in background
-4. **Automatic**: No user configuration needed
-
-**Message Flow**:
-```
-Browser A → Your Server → Browser B  (Relay Mode)
-Browser A ↔ Browser B                 (WebRTC Mode - when available)
-```
+The Worker exposes `/health` for availability checks. The original Node.js relay can still run locally with `cd server && npm ci && npm run dev` and `VITE_SIGNALING_URL=ws://localhost:8080`.
 
 ## Security & Privacy
 
-- **Your server, your control**: Messages relay through your deployed server
-- **Temporary storage**: Server doesn't persist messages
-- **Optional encryption**: Add end-to-end encryption for sensitive conversations
-- **Minimal permissions**: Only requires storage and network access
+Anyone with the room code can join an available spot. Share codes privately. The relay can read relayed messages even over WSS. Chat history stays in the browser’s IndexedDB.
 
 ## Troubleshooting
 
@@ -271,23 +132,10 @@ Browser A ↔ Browser B                 (WebRTC Mode - when available)
 ## Technical Details
 
 - **Relay Mode**: WebSocket connections to your server (current implementation)
-- **WebRTC**: Direct peer-to-peer (fallback when available)
+- **WebRTC**: Direct peer-to-peer when available
 - **Storage**: IndexedDB for local message history
 - **Manifest V3**: Compatible service worker architecture
 
 ## License
 
 MIT License - see LICENSE file for details.
-
----
-
-## Quick Deploy Checklist ✅
-
-1. [ ] Deploy server to Render/Fly.io/Railway
-2. [ ] Update `VITE_SIGNALING_URL` in `.env` 
-3. [ ] Run `npm run build`
-4. [ ] Test extension locally with deployed server
-5. [ ] Share `dist/` folder + instructions with friends
-6. [ ] Have friends load extension and test connection
-
-**Ready to chat with friends worldwide! 🌍**

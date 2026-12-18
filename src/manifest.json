@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Crocro - Realtime Chat",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Private, minimal chat between two people.",
   "action": {
     "default_popup": "src/popup/index.html",
@@ -53,14 +53,7 @@
     "128": "icons/icon-128.png"
   },
   "background": {
-    "scripts": [
-      "src/background/index.ts"
-    ],
+    "service_worker": "src/background/index.ts",
     "type": "module"
-  },
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "crocro@hiro.dev"
-    }
   }
 }

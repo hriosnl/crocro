@@ -118,7 +118,6 @@ class BackgroundService {
       const signalingUrl = import.meta.env.VITE_SIGNALING_URL || 'ws://localhost:8080'
       this.signalingClient = new SignalingClient(signalingUrl)
       
-      await this.signalingClient.connect()
       const roomId = await this.signalingClient.createRoom(manualRoomId)
       
       this.currentRoomId = roomId
@@ -140,7 +139,6 @@ class BackgroundService {
       const signalingUrl = import.meta.env.VITE_SIGNALING_URL || 'ws://localhost:8080'
       this.signalingClient = new SignalingClient(signalingUrl)
       
-      await this.signalingClient.connect()
       await this.signalingClient.joinRoom(roomId)
       
       this.currentRoomId = roomId
@@ -160,39 +158,11 @@ class BackgroundService {
   private async initializeSignaling() {
     if (!this.signalingClient || !this.currentRoomId) return
 
-    // Set up signaling message handling - handle WebRTC directly in background
-    this.signalingClient.onSignal = (signal: any) => {
-      console.log('Background received signaling message:', signal.type)
-      
-      // If it's a peer-joined signal and WebRTC isn't available, mark as connected via relay
-      if (signal.type === 'peer-joined' && typeof RTCPeerConnection === 'undefined') {
-        console.log('Peer joined, WebRTC not available, using relay-only mode')
-        this.isRelayConnected = true
-        this.notifyConnectionStateChange('connected')
-      }
-      
-      // For joiners, when they join a room and WebRTC isn't available, check if peer is already present
-      if (signal.type === 'room-joined' && !this.isRoomInitiator && typeof RTCPeerConnection === 'undefined') {
-        console.log('Joined room successfully, WebRTC not available, using relay-only mode')
-        // If the room-joined signal indicates there's already a peer, mark as connected immediately
-        if (signal.hasPeer || signal.peers?.length > 1) {
-          console.log('Room already has peer, marking as connected via relay')
-          this.isRelayConnected = true
-          this.notifyConnectionStateChange('connected')
-        } else {
-          console.log('Room empty, waiting for peer to join')
-          this.notifyConnectionStateChange('connecting')
-        }
-      }
-      
-      // For initiator, when they create a room and WebRTC isn't available, they're ready but waiting for peer
-      if (signal.type === 'room-created' && this.isRoomInitiator && typeof RTCPeerConnection === 'undefined') {
-        console.log('Room created successfully, WebRTC not available, using relay-only mode (waiting for peer)')
-        this.notifyConnectionStateChange('connecting') // Show connecting until peer joins
-      }
-      
-      this.handleRTCSignal(signal)
+    this.signalingClient.onDisconnected = () => {
+      this.isRelayConnected = false
+      this.notifyConnectionStateChange(this.getConnectionStatus().status)
     }
+    this.signalingClient.onSignal = signal => this.handleRTCSignal(signal)
 
     // Set up relay message handling for when WebRTC is not available
     this.signalingClient.onMessage = async (message: any) => {
@@ -229,7 +199,7 @@ class BackgroundService {
 
       this.rtcManager.onConnectionStateChange = (state) => {
         console.log('Background RTC connection state changed:', state)
-        this.notifyConnectionStateChange(state)
+        this.notifyConnectionStateChange(this.getConnectionStatus().status)
         
         // If connected, try sending any queued messages
         if (state === 'connected' && this.pendingMessages.length > 0) {
@@ -274,33 +244,17 @@ class BackgroundService {
   private async handleRTCSignal(signal: any): Promise<void> {
     console.log('Background handling RTC signal:', signal.type)
     
-    // If WebRTC is not available, we rely purely on relay messaging
-    if (typeof RTCPeerConnection === 'undefined' || !this.rtcManager) {
-      console.log('WebRTC not available, skipping signal handling:', signal.type)
-      
-      // For peer-joined signal, mark as connected via relay
-      if (signal.type === 'peer-joined') {
-        this.isRelayConnected = true
-        this.notifyConnectionStateChange('connected')
-      }
-      // For peer-left signal, mark as disconnected
-      else if (signal.type === 'peer-left') {
-        this.isRelayConnected = false
-        this.notifyConnectionStateChange('connecting') // Back to connecting/waiting for peer
-      }
+    if (signal.type === 'peer-left') {
+      this.isRelayConnected = false
+      this.notifyConnectionStateChange(this.getConnectionStatus().status)
       return
     }
-    
+
     if (signal.type === 'peer-joined') {
-      console.log('Peer joined, immediately activating relay mode and attempting WebRTC')
-      
-      // Immediately activate relay mode when 2nd participant joins
-      if (!this.isRelayConnected) {
-        console.log('Second participant connected, activating relay mode')
-        this.isRelayConnected = true
-        this.notifyConnectionStateChange('connected')
-      }
-      
+      this.isRelayConnected = true
+      this.notifyConnectionStateChange('connected')
+      if (this.rtcManager?.isConnected()) return
+
       // Still try WebRTC in parallel (it can upgrade the connection if successful)
       if (this.isRoomInitiator && this.rtcManager) {
         setTimeout(() => {
@@ -310,6 +264,8 @@ class BackgroundService {
           }
         }, 100)
       }
+    } else if (!this.rtcManager) {
+      return
     } else if (signal.type === 'peer-reconnected') {
       console.log('Peer reconnected, signal data:', signal)
       const peerWasInitiator = signal.isInitiator || signal.data?.isInitiator
@@ -464,38 +420,12 @@ class BackgroundService {
         from: 'self' as const
       }
 
-      // Save message locally first
-      await this.storage.saveMessage(message)
+      const sentDirectly = this.rtcManager?.isConnected() && await this.rtcManager.sendMessage(message)
+      if (!sentDirectly && (!this.isRelayConnected || !this.signalingClient?.sendRelayMessage(message))) {
+        return { error: 'Waiting for the other person to reconnect. Please try again.' }
+      }
 
-      // Try WebRTC first if available and connected
-      let messageSent = false
-      if (this.rtcManager && this.rtcManager.isConnected()) {
-        const success = await this.rtcManager.sendMessage(message)
-        if (success) {
-          messageSent = true
-          console.log('Message sent via WebRTC')
-        } else {
-          console.log('WebRTC send failed, falling back to relay')
-        }
-      }
-      
-      // If WebRTC didn't work or isn't available, use signaling server relay
-      if (!messageSent) {
-        console.log('Sending message via relay (WebRTC not available or failed)')
-        if (this.signalingClient) {
-          this.signalingClient.sendRelayMessage(message)
-          messageSent = true
-          
-          // If we successfully send via relay and we're not already marked as relay connected, mark as connected
-          if (!this.isRelayConnected) {
-            console.log('Successfully sent relay message, marking relay connection as active')
-            this.isRelayConnected = true
-            this.notifyConnectionStateChange('connected')
-          }
-        }
-      }
-      
-      // Notify that message was sent (after storage is complete)
+      await this.storage.saveMessage(message)
       this.notifyMessageSent(message)
       return { success: true }
     } catch (error) {
@@ -581,7 +511,7 @@ class BackgroundService {
     let status = 'disconnected'
     if (effectivelyConnected) {
       status = 'connected'
-    } else if (signalingConnected && this.currentRoomId) {
+    } else if (this.currentRoomId) {
       status = 'connecting'
     }
     
