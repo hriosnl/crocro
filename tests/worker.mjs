@@ -47,6 +47,12 @@ try {
   assert.ok(send('after both reconnect'))
   await until(() => received.length === 4)
   assert.deepEqual(received, [paragraphs, 'after idle', 'after reconnect', 'after both reconnect'])
+  b.disconnect()
+  let rejected = false
+  third.onSessionEnded = () => { rejected = true }
+  third.resumeRoom(room, crypto.randomUUID())
+  await until(() => rejected)
+  assert.equal(third.getConnectionState(), 'disconnected')
   console.log('Room limits and reconnects passed')
 } finally {
   for (const client of [a, b, third]) client.disconnect()

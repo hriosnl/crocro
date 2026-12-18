@@ -1,6 +1,6 @@
 {
   "name": "crocro-chat-extension",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Private, minimal chat between two friends via WebRTC",
   "type": "module",
   "scripts": {

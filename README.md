@@ -72,7 +72,7 @@ npx wrangler@4 deploy --config worker/wrangler.jsonc
 
 Set `VITE_SIGNALING_URL` in `.env.production.local` to the deployed URL with a `wss://` prefix. For example, use `VITE_SIGNALING_URL=wss://crocro-chat.example.workers.dev`. This local file stays out of Git. Rebuild both extensions with `npm run package`. Both people need builds using the same relay.
 
-Run the client tests with `npm test -- --run src/lib/signaling.test.ts`. Test the full room flow with `node tests/worker.mjs` against the local emulator, or pass your deployed WebSocket URL as the first argument. Set `IDLE_MS=180000` to test a three-minute pause.
+Run the client tests with `npm test -- --run src`. Test the full room flow with `node tests/worker.mjs` against the local emulator, or pass your deployed WebSocket URL as the first argument. Set `IDLE_MS=180000` to test a three-minute pause.
 
 ## 📦 Distributing to Friends
 
@@ -114,7 +114,7 @@ VITE_TURN_PASSWORD=""
 
 ### Connection behavior
 
-The Worker routes each WebSocket to a room using the requested subprotocol. It handles heartbeat replies during hibernation. If the connection drops, the extension rejoins with its session identifier before sending again. A full browser restart still requires selecting a saved room. Messages sent while a peer is offline are not queued on the server.
+The Worker routes each WebSocket to a room using the requested subprotocol. It handles heartbeat replies during hibernation. Crocro keeps the active room and its session identifier in browser session storage so it can rejoin the same chat if the extension background restarts. Automatic recovery stops if the code belongs to a different chat. Clicking **Leave** clears the active session. After a full browser restart, select a saved room from **My rooms**. Messages sent while a peer is offline are not queued on the server.
 
 The Worker exposes `/health` for availability checks. The original Node.js relay can still run locally with `cd server && npm ci && npm run dev` and `VITE_SIGNALING_URL=ws://localhost:8080`.
 

@@ -99,7 +99,8 @@ export default function App({ onClose }: { onClose?: () => void }) {
   const log = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const port = browser.runtime.connect({ name: "popup" });
+    let port: browser.Runtime.Port;
+    let reconnectTimer: number | undefined;
     let activeRoom = "";
     async function loadMessages() {
       const requestedRoom = activeRoom;
@@ -113,31 +114,43 @@ export default function App({ onClose }: { onClose?: () => void }) {
         setError("Couldn’t load messages.");
       }
     }
-    port.onMessage.addListener(({ type, payload }) => {
-      switch (type) {
-        case "ROOM_CHANGED":
-          activeRoom = payload.roomId || "";
-          setRoomId(activeRoom);
-          setConnected(payload.connected);
-          setMessages([]);
-          setDraft("");
-          setError("");
-          setShowRooms(false);
-          if (payload.roomId) loadMessages();
-          break;
-        case "CONNECTION_STATE_CHANGED":
-          setConnected(payload.state === "connected");
-          break;
-        case "MESSAGE_RECEIVED":
-        case "MESSAGE_SENT":
-        case "RTC_MESSAGE_RECEIVED":
-        case "RELAY_MESSAGE_RECEIVED":
-        case "PENDING_MESSAGE":
-          loadMessages();
-          break;
-      }
-    });
-    return () => port.disconnect();
+    function connect() {
+      port = browser.runtime.connect({ name: "popup" });
+      port.onMessage.addListener(({ type, payload }) => {
+        switch (type) {
+          case "ROOM_CHANGED":
+            if (activeRoom !== payload.roomId) setDraft("");
+            activeRoom = payload.roomId || "";
+            setRoomId(activeRoom);
+            setConnected(payload.connected);
+            setMessages([]);
+            setError("");
+            setShowRooms(false);
+            if (payload.roomId) loadMessages();
+            break;
+          case "CONNECTION_STATE_CHANGED":
+            setConnected(payload.state === "connected");
+            break;
+          case "MESSAGE_RECEIVED":
+          case "MESSAGE_SENT":
+          case "RTC_MESSAGE_RECEIVED":
+          case "RELAY_MESSAGE_RECEIVED":
+          case "PENDING_MESSAGE":
+            loadMessages();
+            break;
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        setConnected(false);
+        if (browser.runtime.id)
+          reconnectTimer = window.setTimeout(connect, 500);
+      });
+    }
+    connect();
+    return () => {
+      window.clearTimeout(reconnectTimer);
+      port.disconnect();
+    };
   }, []);
 
   useEffect(() => {

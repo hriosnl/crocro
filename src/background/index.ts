@@ -3,6 +3,8 @@ import { SignalingClient } from '../lib/signaling'
 import { StorageManager } from '../lib/storage'
 import { RTCManager } from '../lib/rtc'
 
+const signalingUrl = import.meta.env.VITE_SIGNALING_URL || 'ws://localhost:8080'
+
 interface ExtensionMessage {
   type: string
   payload?: any
@@ -18,10 +20,38 @@ class BackgroundService {
   private isRoomInitiator: boolean = false
   private pendingMessages: any[] = []
   private isRelayConnected: boolean = false
+  private readonly ready: Promise<void>
 
   constructor() {
     this.storage = new StorageManager()
+    this.ready = this.restoreRoom().catch(() => console.error('Could not restore active room'))
     this.initializeExtension()
+  }
+
+  private async restoreRoom() {
+    if (!browser.storage.session) return
+    const { activeRoom } = await browser.storage.session.get('activeRoom')
+    if (!activeRoom) return
+    const { roomId, session, isInitiator } = activeRoom
+    if (typeof roomId !== 'string' || !roomId.trim() || roomId.length > 6 ||
+        typeof session !== 'string' || session.length !== 36 || typeof isInitiator !== 'boolean') {
+      await browser.storage.session.remove('activeRoom')
+      return
+    }
+    this.currentRoomId = roomId
+    this.isRoomInitiator = isInitiator
+    this.signalingClient = new SignalingClient(signalingUrl)
+    this.initializeSignaling()
+    this.signalingClient.resumeRoom(roomId, session)
+    await this.initializeRTC()
+  }
+
+  private async saveActiveRoom() {
+    const session = this.signalingClient?.sessionId
+    if (!this.currentRoomId || !session) return
+    await browser.storage.session?.set({
+      activeRoom: { roomId: this.currentRoomId, session, isInitiator: this.isRoomInitiator }
+    }).catch(() => console.error('Could not save active room'))
   }
 
   private async initializeExtension() {
@@ -40,11 +70,11 @@ class BackgroundService {
         this.popupPorts.delete(port)
       })
       
-      // When popup connects, send current connection status immediately
-      port.postMessage({ type: 'ROOM_CHANGED', payload: this.getConnectionStatus() })
-      
-      // When popup reconnects, send queued signals
-      this.handlePopupConnection(port)
+      this.ready.then(() => {
+        if (!this.popupPorts.has(port)) return
+        port.postMessage({ type: 'ROOM_CHANGED', payload: this.getConnectionStatus() })
+        this.handlePopupConnection(port)
+      })
     }
     
     port.onMessage.addListener(async (message: ExtensionMessage) => {
@@ -63,6 +93,7 @@ class BackgroundService {
     console.log('Background received message:', message.type)
 
     try {
+      await this.ready
       switch (message.type) {
         case 'CREATE_ROOM':
         case 'JOIN_ROOM':
@@ -113,14 +144,14 @@ class BackgroundService {
     if (this.openingRoom) return { error: 'Already opening a room.' }
     this.openingRoom = true
     try {
-      const signalingUrl = import.meta.env.VITE_SIGNALING_URL || 'ws://localhost:8080'
       this.signalingClient = new SignalingClient(signalingUrl)
       if (create) await this.signalingClient.createRoom(roomId)
       else await this.signalingClient.joinRoom(roomId)
 
       this.currentRoomId = roomId
       this.isRoomInitiator = create
-      await this.initializeSignaling()
+      this.initializeSignaling()
+      await this.saveActiveRoom()
       await this.initializeRTC()
       await this.storage.saveSession({ roomId, createdAt: Date.now(), type: create ? 'creator' : 'joiner' })
       this.notifyRoomChange()
@@ -133,9 +164,16 @@ class BackgroundService {
     }
   }
 
-  private async initializeSignaling() {
+  private initializeSignaling() {
     if (!this.signalingClient || !this.currentRoomId) return
 
+    // Firefox counts extension API activity, while Chrome counts the WebSocket ping itself.
+    if (typeof browser.runtime.getBrowserInfo === 'function') {
+      this.signalingClient.onHeartbeat = () => this.saveActiveRoom()
+    }
+    this.signalingClient.onSessionEnded = () => {
+      this.leaveRoom().catch(() => console.error('Could not clear expired room'))
+    }
     this.signalingClient.onDisconnected = () => {
       this.isRelayConnected = false
       this.notifyConnectionStateChange(this.getConnectionStatus().status)
@@ -463,7 +501,11 @@ class BackgroundService {
     this.isRoomInitiator = false
     this.isRelayConnected = false
     this.pendingMessages = []
-    this.notifyRoomChange()
+    try {
+      await browser.storage.session?.remove('activeRoom')
+    } finally {
+      this.notifyRoomChange()
+    }
     return { success: true }
   }
 

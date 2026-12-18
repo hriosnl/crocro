@@ -16,6 +16,8 @@ export class SignalingClient {
   onSignal: ((signal: SignalMessage) => void) | null = null
   onMessage: ((message: unknown) => void) | null = null
   onDisconnected: (() => void) | null = null
+  onSessionEnded: (() => void) | null = null
+  onHeartbeat: (() => void) | null = null
 
   constructor(url: string) {
     this.urls = ['ws://localhost:8080', 'wss://localhost:8443'].includes(url)
@@ -30,6 +32,15 @@ export class SignalingClient {
 
   async joinRoom(roomId: string): Promise<void> {
     await this.connect(roomId, 'join-room')
+  }
+
+  get sessionId() {
+    return this.session
+  }
+
+  resumeRoom(roomId: string, session: string) {
+    this.session = session
+    this.joinRoom(roomId).catch(() => this.scheduleReconnect())
   }
 
   private connect(roomId: string, action: 'create-room' | 'join-room', index = 0): Promise<void> {
@@ -48,6 +59,7 @@ export class SignalingClient {
       const timeout = setTimeout(() => ws.close(4000, 'Connection timeout'), 15000)
 
       ws.onopen = () => {
+        if (ws !== this.ws) return
         opened = true
         ws.send(JSON.stringify({ type: action, roomId, session: this.session }))
       }
@@ -58,6 +70,15 @@ export class SignalingClient {
           message = JSON.parse(event.data)
         } catch {
           ws.close(4000, 'Invalid response')
+          return
+        }
+        if (!this.joined && this.session && (
+          (message?.type === 'error' && message.data?.message === 'Room has changed') ||
+          (['room-joined', 'room-created'].includes(message?.type) && message.session !== this.session)
+        )) {
+          this.disconnect()
+          this.onSessionEnded?.()
+          reject(new Error('Room has changed'))
           return
         }
         if (message?.type === 'pong') {
@@ -81,6 +102,7 @@ export class SignalingClient {
             if (ws.readyState === WebSocket.OPEN) {
               ws.send('{"type":"ping"}')
               awaitingPong = true
+              this.onHeartbeat?.()
             }
           }, 20000)
           resolve()
