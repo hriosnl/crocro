@@ -5,205 +5,147 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Crocro Settings</title>
     <style>
+        * { box-sizing: border-box; }
         body {
-            font-family: system-ui, -apple-system, sans-serif;
-            background: #1a1a1a;
-            color: #ffffff;
-            margin: 0;
-            padding: 40px 20px;
-            min-height: 100vh;
+          margin: 0;
+          background: linear-gradient(#fff1f6, #fbf9fb 400px);
+          color: #301d2a;
+          font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+          color-scheme: light;
         }
-        .container {
-            max-width: 600px;
-            margin: 0 auto;
-        }
-        .header {
-            text-align: center;
-            margin-bottom: 40px;
-        }
-        .title {
-            font-size: 28px;
-            font-weight: 600;
-            margin: 0 0 8px 0;
-        }
-        .subtitle {
-            color: #999;
-            font-size: 14px;
-            margin: 0;
-        }
+
+        .container { max-width: 640px; margin: auto; padding: 48px 18px; }
+        .header, .actions, .checkbox-field { display: flex; align-items: center; gap: 12px; }
+        .header { margin: 0 0 26px 4px; }
+        h1, h2 { margin: 0; }
+        h1 { font-size: 30px; letter-spacing: -1px; }
+        h2 { font-size: 20px; letter-spacing: -.5px; }
         .section {
-            background: #262626;
-            border-radius: 12px;
-            padding: 24px;
-            margin-bottom: 24px;
-            border: 1px solid #333;
+          padding: 24px;
+          margin-bottom: 16px;
+          background: white;
+          border: 1px solid #ece3e9;
+          border-radius: 20px;
+          box-shadow: 0 3px 8px #4a142903;
         }
-        .section-title {
-            font-size: 18px;
-            font-weight: 600;
-            margin: 0 0 16px 0;
-            color: #ffffff;
-        }
-        .field {
-            margin-bottom: 20px;
-        }
-        .field:last-child {
-            margin-bottom: 0;
-        }
-        .label {
-            display: block;
-            font-size: 14px;
-            font-weight: 500;
-            margin-bottom: 6px;
-            color: #ffffff;
-        }
+        .field { margin-top: 16px; }
+        label { display: block; font-weight: 600; font-size: 14px; }
         .input {
-            width: 100%;
-            padding: 12px;
-            background: #333;
-            border: 1px solid #555;
-            border-radius: 8px;
-            color: white;
-            font-size: 14px;
-            font-family: inherit;
-            box-sizing: border-box;
+          width: 100%;
+          padding: 11px 14px;
+          margin-top: 6px;
+          color: inherit;
+          font: inherit;
+          border: 1px solid #dbd3da;
+          border-radius: 12px;
         }
-        .input:focus {
-            outline: none;
-            border-color: #007bff;
-        }
-        .help-text {
-            font-size: 12px;
-            color: #999;
-            margin-top: 6px;
-            line-height: 1.4;
-        }
+        .input:focus { outline: none; border-color: #ce2d68; box-shadow: 0 0 0 3px #fce3ed; }
+        .help-text { font-size: 13px; color: #736573; margin-top: 6px; }
+        input::placeholder { color: #776d78; }
+        .checkbox { width: 18px; height: 18px; margin: 0; accent-color: #ce2d68; }
+        .checkbox-field + .help-text { margin-left: 30px; }
+        .actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 24px; }
         .btn {
-            padding: 12px 24px;
-            background: #007bff;
-            border: none;
-            border-radius: 8px;
-            color: white;
-            font-size: 14px;
-            font-weight: 500;
-            cursor: pointer;
-            font-family: inherit;
-            margin-right: 8px;
+          min-height: 44px;
+          padding: 0 18px;
+          border: none;
+          border-radius: 13px;
+          background: #ce2d68;
+          color: white;
+          font: inherit;
+          font-weight: 600;
+          cursor: pointer;
         }
-        .btn:hover {
-            background: #0056b3;
-        }
-        .btn-secondary {
-            background: #666;
-        }
-        .btn-secondary:hover {
-            background: #555;
-        }
-        .actions {
-            text-align: center;
-            padding: 20px 0;
-        }
+        .btn:hover { background: #af1e55; }
+        .btn-secondary { color: #ad2155; background: #ffedf3; }
+        .btn-secondary:hover { background: #ffdae8; }
+        .btn:focus-visible { outline: 3px solid #b32a62; outline-offset: 2px; }
         .status-message {
-            padding: 12px;
-            border-radius: 6px;
-            margin-bottom: 16px;
-            font-size: 14px;
-            text-align: center;
+          position: sticky;
+          top: 14px;
+          padding: 12px;
+          margin-bottom: 14px;
+          text-align: center;
+          border-radius: 12px;
+          background: #e2f7ee;
+          color: #126445;
         }
-        .status-success {
-            background: #28a745;
-            color: white;
-        }
-        .status-error {
-            background: #dc3545;
-            color: white;
-        }
-        .hidden {
-            display: none;
-        }
-        .checkbox-field {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-        .checkbox {
-            width: 16px;
-            height: 16px;
-        }
+        .status-error { background: #ffedf3; color: #ad2155; }
+        .hidden { display: none; }
     </style>
 </head>
 <body>
     <div class="container">
         <div class="header">
-            <h1 class="title">Crocro Settings</h1>
-            <p class="subtitle">Configure your chat extension preferences</p>
+            <img id="logo" width="48" height="48" alt="">
+            <h1>Crocro settings</h1>
         </div>
 
-        <div id="status-message" class="status-message hidden"></div>
+        <div id="status-message" role="status" class="status-message hidden"></div>
 
         <div class="section">
-            <h2 class="section-title">Profile</h2>
+            <h2>Profile</h2>
             <div class="field">
-                <label class="label" for="display-name">Display Name</label>
+                <label for="display-name">Display name</label>
                 <input type="text" id="display-name" class="input" placeholder="Your name" maxlength="50">
                 <div class="help-text">This name will be shown to the person you're chatting with.</div>
             </div>
         </div>
 
         <div class="section">
-            <h2 class="section-title">Connection Settings</h2>
+            <h2>Connection</h2>
             <div class="field">
-                <label class="label" for="signaling-url">Signaling Server URL</label>
+                <label for="signaling-url">Signaling server URL</label>
                 <input type="url" id="signaling-url" class="input" placeholder="ws://localhost:8080">
                 <div class="help-text">WebSocket URL for the signaling server. Leave empty to use default.</div>
             </div>
             <div class="field">
-                <label class="label" for="stun-servers">STUN Servers</label>
+                <label for="stun-servers">STUN servers</label>
                 <input type="text" id="stun-servers" class="input" placeholder="stun:stun.l.google.com:19302">
                 <div class="help-text">Comma-separated list of STUN servers for NAT traversal.</div>
             </div>
             <div class="field">
-                <label class="label" for="turn-servers">TURN Servers (Optional)</label>
+                <label for="turn-servers">TURN servers (optional)</label>
                 <input type="text" id="turn-servers" class="input" placeholder="turns:turn.example.com:5349">
                 <div class="help-text">Comma-separated list of TURN servers for firewall traversal.</div>
             </div>
             <div class="field">
-                <label class="label" for="turn-username">TURN Username</label>
+                <label for="turn-username">TURN username</label>
                 <input type="text" id="turn-username" class="input" placeholder="username">
                 <div class="help-text">Username for TURN server authentication.</div>
             </div>
             <div class="field">
-                <label class="label" for="turn-password">TURN Password</label>
+                <label for="turn-password">TURN password</label>
                 <input type="password" id="turn-password" class="input" placeholder="password">
                 <div class="help-text">Password for TURN server authentication.</div>
             </div>
         </div>
 
         <div class="section">
-            <h2 class="section-title">Notifications</h2>
+            <h2>Notifications</h2>
             <div class="field">
                 <div class="checkbox-field">
                     <input type="checkbox" id="notifications-enabled" class="checkbox">
-                    <label class="label" for="notifications-enabled" style="margin-bottom: 0;">Enable Desktop Notifications</label>
+                    <label for="notifications-enabled">Enable desktop notifications</label>
                 </div>
                 <div class="help-text">Show desktop notifications when you receive new messages.</div>
             </div>
         </div>
 
         <div class="section">
-            <h2 class="section-title">Privacy</h2>
+            <h2>Privacy</h2>
             <div class="field">
                 <div class="checkbox-field">
                     <input type="checkbox" id="clear-on-close" class="checkbox">
-                    <label class="label" for="clear-on-close" style="margin-bottom: 0;">Clear Messages on Browser Close</label>
+                    <label for="clear-on-close">Clear messages when the browser closes</label>
                 </div>
                 <div class="help-text">Automatically delete all chat messages when the browser is closed.</div>
             </div>
         </div>
 
         <div class="actions">
-            <button id="save-btn" class="btn">Save Settings</button>
-            <button id="reset-btn" class="btn btn-secondary">Reset to Defaults</button>
+            <button id="save-btn" class="btn">Save settings</button>
+            <button id="reset-btn" class="btn btn-secondary">Reset to defaults</button>
         </div>
     </div>
 

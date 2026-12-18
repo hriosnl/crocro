@@ -13,7 +13,8 @@ class BackgroundService {
   private rtcManager: RTCManager | null = null
   private storage: StorageManager
   private currentRoomId: string | null = null
-  private popupPort: browser.Runtime.Port | null = null
+  private openingRoom = false
+  private popupPorts = new Set<browser.Runtime.Port>()
   private isRoomInitiator: boolean = false
   private pendingMessages: any[] = []
   private isRelayConnected: boolean = false
@@ -34,20 +35,16 @@ class BackgroundService {
     console.log('Port connected:', port.name)
     
     if (port.name === 'popup') {
-      this.popupPort = port
+      this.popupPorts.add(port)
       port.onDisconnect.addListener(() => {
-        this.popupPort = null
+        this.popupPorts.delete(port)
       })
       
       // When popup connects, send current connection status immediately
-      const currentStatus = this.getConnectionStatus()
-      port.postMessage({
-        type: 'CONNECTION_STATE_CHANGED',
-        payload: { state: currentStatus.status }
-      })
+      port.postMessage({ type: 'ROOM_CHANGED', payload: this.getConnectionStatus() })
       
       // When popup reconnects, send queued signals
-      this.handlePopupConnection()
+      this.handlePopupConnection(port)
     }
     
     port.onMessage.addListener(async (message: ExtensionMessage) => {
@@ -68,11 +65,9 @@ class BackgroundService {
     try {
       switch (message.type) {
         case 'CREATE_ROOM':
-          return await this.createRoom(message.payload?.roomId)
-        
         case 'JOIN_ROOM':
-          return await this.joinRoom(message.payload.roomId)
-        
+          return await this.enterRoom(message.payload?.roomId, message.type === 'CREATE_ROOM')
+
         case 'SEND_MESSAGE':
           return await this.sendMessage(message.payload.text)
         
@@ -113,45 +108,28 @@ class BackgroundService {
     }
   }
 
-  private async createRoom(manualRoomId?: string): Promise<{ roomId: string } | { error: string }> {
+  private async enterRoom(roomId: string, create: boolean) {
+    if (this.currentRoomId) return { error: 'Leave the current room first.' }
+    if (this.openingRoom) return { error: 'Already opening a room.' }
+    this.openingRoom = true
     try {
       const signalingUrl = import.meta.env.VITE_SIGNALING_URL || 'ws://localhost:8080'
       this.signalingClient = new SignalingClient(signalingUrl)
-      
-      const roomId = await this.signalingClient.createRoom(manualRoomId)
-      
-      this.currentRoomId = roomId
-      this.isRoomInitiator = true
-      await this.initializeSignaling()
-      await this.initializeRTC()
-      
-      await this.storage.saveSession({ roomId, createdAt: Date.now(), type: 'creator' })
-      
-      return { roomId }
-    } catch (error) {
-      console.error('Failed to create room:', error)
-      return { error: error instanceof Error ? error.message : 'Failed to create room' }
-    }
-  }
+      if (create) await this.signalingClient.createRoom(roomId)
+      else await this.signalingClient.joinRoom(roomId)
 
-  private async joinRoom(roomId: string): Promise<{ success: boolean } | { error: string }> {
-    try {
-      const signalingUrl = import.meta.env.VITE_SIGNALING_URL || 'ws://localhost:8080'
-      this.signalingClient = new SignalingClient(signalingUrl)
-      
-      await this.signalingClient.joinRoom(roomId)
-      
       this.currentRoomId = roomId
-      this.isRoomInitiator = false
+      this.isRoomInitiator = create
       await this.initializeSignaling()
       await this.initializeRTC()
-      
-      await this.storage.saveSession({ roomId, createdAt: Date.now(), type: 'joiner' })
-      
-      return { success: true }
+      await this.storage.saveSession({ roomId, createdAt: Date.now(), type: create ? 'creator' : 'joiner' })
+      this.notifyRoomChange()
+      return create ? { roomId } : { success: true }
     } catch (error) {
-      console.error('Failed to join room:', error)
-      return { error: error instanceof Error ? error.message : 'Failed to join room' }
+      if (this.currentRoomId) await this.leaveRoom()
+      return { error: error instanceof Error ? error.message : 'Failed to open room' }
+    } finally {
+      this.openingRoom = false
     }
   }
 
@@ -227,12 +205,12 @@ class BackgroundService {
     }
   }
 
-  private handlePopupConnection() {
+  private handlePopupConnection(port: browser.Runtime.Port) {
     // When popup reconnects, send pending messages if any
-    if (this.pendingMessages.length > 0 && this.popupPort) {
+    if (this.pendingMessages.length > 0) {
       console.log('Sending', this.pendingMessages.length, 'pending messages to popup')
       for (const message of this.pendingMessages) {
-        this.popupPort.postMessage({
+        port.postMessage({
           type: 'PENDING_MESSAGE',
           payload: message
         })
@@ -332,8 +310,8 @@ class BackgroundService {
     await this.storage.saveMessage(incomingMessage)
     
     // Forward to popup if connected
-    if (this.popupPort) {
-      this.popupPort.postMessage({
+    if (this.popupPorts.size) {
+      for (const port of this.popupPorts) port.postMessage({
         type: 'RTC_MESSAGE_RECEIVED',
         payload: incomingMessage
       })
@@ -426,7 +404,7 @@ class BackgroundService {
       }
 
       await this.storage.saveMessage(message)
-      this.notifyMessageSent(message)
+      this.notifyMessageSent()
       return { success: true }
     } catch (error) {
       console.error('Error sending message:', error)
@@ -453,11 +431,8 @@ class BackgroundService {
     }
     
     // Forward to popup if connected
-    if (this.popupPort) {
-      this.popupPort.postMessage({
-        type: 'RELAY_MESSAGE_RECEIVED',
-        payload: incomingMessage
-      })
+    for (const port of this.popupPorts) {
+      port.postMessage({ type: 'RELAY_MESSAGE_RECEIVED', payload: incomingMessage })
     }
     
     this.notifyMessageReceived(incomingMessage)
@@ -488,6 +463,7 @@ class BackgroundService {
     this.isRoomInitiator = false
     this.isRelayConnected = false
     this.pendingMessages = []
+    this.notifyRoomChange()
     return { success: true }
   }
 
@@ -525,23 +501,22 @@ class BackgroundService {
     }
   }
 
-  private notifyMessageSent(message: any) {
-    this.broadcastToUI('MESSAGE_SENT', message)
+  private notifyMessageSent() {
+    for (const port of this.popupPorts) port.postMessage({ type: 'MESSAGE_SENT' })
   }
 
   private notifyMessageReceived(message: any) {
     this.broadcastToUI('MESSAGE_RECEIVED', message)
   }
 
+  private notifyRoomChange() {
+    const payload = this.getConnectionStatus()
+    for (const port of this.popupPorts) port.postMessage({ type: 'ROOM_CHANGED', payload })
+  }
+
   private notifyConnectionStateChange(state: string) {
-    this.broadcastToUI('CONNECTION_STATE_CHANGED', { state })
-    
-    // Also notify popup if connected
-    if (this.popupPort) {
-      this.popupPort.postMessage({
-        type: 'CONNECTION_STATE_CHANGED',
-        payload: { state }
-      })
+    for (const port of this.popupPorts) {
+      port.postMessage({ type: 'CONNECTION_STATE_CHANGED', payload: { state } })
     }
   }
 

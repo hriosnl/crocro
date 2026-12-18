@@ -10,11 +10,11 @@
 ### Test Steps:
 
 #### Part 1: Initial Connection
-1. **User A**: Open extension popup, click "Create New Room"
-2. Note the room code (e.g., "ABC123")
-3. **User B**: Open extension popup, enter room code, click "Join Room"
+1. **User A**: Open the popup, enter a new code, and click "Create room"
+2. Share the room code privately (e.g., "ABC123")
+3. **User B**: Open extension popup, enter room code, click "Join room"
 4. Both users should see "Connected" status
-5. **User A**: Send message "Hello from A" - should work
+5. **User A**: Type "Hello from A", press Shift+Enter twice, type "How are you?", then press Enter. Both users should see one message with a blank line between the paragraphs.
 6. **User B**: Send message "Hello from B" - should work
 7. Both users should see both messages
 

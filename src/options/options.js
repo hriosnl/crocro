@@ -6,6 +6,7 @@ class OptionsManager {
   }
 
   async initializeOptions() {
+    document.getElementById('logo').src = browser.runtime.getURL('icons/icon-128.png')
     await this.loadSettings()
     this.attachEventListeners()
     console.log('Options page initialized')
@@ -98,7 +99,6 @@ class OptionsManager {
         }
       }
 
-      console.log('Settings saved:', settings)
     } catch (error) {
       console.error('Failed to save settings:', error)
       this.showStatusMessage('Failed to save settings', 'error')

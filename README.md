@@ -10,7 +10,7 @@ A private, real-time messaging extension for Chrome and Firefox that enables sec
 - **Instant connection**: No complex WebRTC negotiation delays
 - **Local storage**: IndexedDB for message history and session persistence
 - **Responsive UI**: Clean, modern interface built with React
-- **Room-based**: Simple 6-character room codes for easy connection
+- **Room-based**: Choose a room code of up to 6 characters
 - **Smart fallbacks**: Automatic protocol switching (WSS/WS) for different browsers
 
 ## Architecture
@@ -55,8 +55,8 @@ VITE_SIGNALING_URL=ws://127.0.0.1:8787 npm run build:firefox
 2. Click "Load Temporary Add-on" → Select any file in `dist/`
 
 ### Test locally
-1. Click extension icon → "Create Room" 
-2. Open second browser → "Join Room" with the code
+1. Open the extension, enter a new code, and click "Create room".
+2. In a second browser, enter the same code and click "Join room".
 3. Start chatting instantly!
 
 ---

@@ -23,10 +23,7 @@ export class SignalingClient {
       : [url]
   }
 
-  async createRoom(manualRoomId?: string): Promise<string> {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-    const roomId = manualRoomId || Array.from(crypto.getRandomValues(new Uint8Array(6)),
-      byte => chars[byte % chars.length]).join('')
+  async createRoom(roomId: string): Promise<string> {
     await this.connect(roomId, 'create-room')
     return roomId
   }
@@ -36,6 +33,9 @@ export class SignalingClient {
   }
 
   private connect(roomId: string, action: 'create-room' | 'join-room', index = 0): Promise<void> {
+    if (typeof roomId !== 'string' || !roomId.trim() || roomId.length > 6) {
+      throw new Error('Enter a room code of up to 6 characters.')
+    }
     this.roomId = roomId
     // Route the upgrade without exposing room codes in access log URLs.
     const protocol = 'crocro.' + encodeURIComponent(roomId).replace(/\(/g, '%28').replace(/\)/g, '%29')

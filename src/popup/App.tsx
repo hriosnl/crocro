@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import browser from "webextension-polyfill";
-import "./App.css";
+import { Icon, PaperPlane } from "./Icons";
 
 interface Message {
   id: string;
@@ -11,15 +11,6 @@ interface Message {
   read?: boolean;
 }
 
-interface ConnectionStatus {
-  connected: boolean;
-  roomId: string | null;
-  connectionState: string;
-  signaling?: boolean;
-  status?: string;
-  isInitiator?: boolean;
-}
-
 interface Session {
   roomId: string;
   createdAt: number;
@@ -27,604 +18,425 @@ interface Session {
   peerDisplayName?: string;
 }
 
-const App: React.FC = () => {
-  console.log("Crocro App component rendering");
-  const [currentView, setCurrentView] = useState<"setup" | "chat" | "rooms">(
-    "setup"
+type Action = "join" | "create" | "rejoin";
+const logo = browser.runtime.getURL("icons/icon-128.png");
+
+function RoomForm({
+  action,
+  busy,
+  enter,
+}: {
+  action: "join" | "create";
+  busy: Action | null;
+  enter: (action: Action, code: string) => void;
+}) {
+  const [code, setCode] = useState("");
+  const join = action === "join";
+  const title = join ? "Join a room" : "Create a room";
+  return (
+    <form
+      className={action}
+      aria-label={title}
+      onSubmit={(event) => {
+        event.preventDefault();
+        enter(action, code.trim());
+      }}
+    >
+      <h2>
+        <label htmlFor={action}>{title}</label>
+      </h2>
+      {join && (
+        <>
+          <p>Enter the code you received.</p>
+          <PaperPlane />
+        </>
+      )}
+      <div className="code-field">
+        <Icon name="hash" />
+        <input
+          id={action}
+          aria-label={join ? "Room code to join" : "New room code"}
+          placeholder={join ? "Enter room code" : "Choose a room code"}
+          autoComplete="off"
+          spellCheck={false}
+          required
+          maxLength={6}
+          value={code}
+          onChange={(event) => setCode(event.target.value.toUpperCase())}
+          aria-invalid={code.length > 6}
+          disabled={!!busy}
+        />
+        <span aria-hidden="true">{code.length}/6</span>
+      </div>
+      <button
+        className={join ? "primary" : "secondary"}
+        disabled={!!busy || !code.trim() || code.length > 6}
+      >
+        {join ? (
+          <>
+            {busy === action ? "Joining…" : "Join room"} <Icon name="arrow" />
+          </>
+        ) : (
+          <>
+            <Icon name="plus" /> {busy === action ? "Creating…" : "Create room"}
+          </>
+        )}
+      </button>
+    </form>
   );
-  const [savedSessions, setSavedSessions] = useState<Session[]>([]);
+}
+
+export default function App({ onClose }: { onClose?: () => void }) {
   const [roomId, setRoomId] = useState("");
-  const [inputRoomId, setInputRoomId] = useState("");
-  const [customRoomId, setCustomRoomId] = useState("");
+  const [connected, setConnected] = useState(false);
+  const [showRooms, setShowRooms] = useState(false);
+  const [sessions, setSessions] = useState<Session[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [messageInput, setMessageInput] = useState("");
-  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>({
-    connected: false,
-    roomId: null,
-    connectionState: "disconnected",
-  });
-  const [isLoading, setIsLoading] = useState(false);
-  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState<Action | null>(null);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState("");
+  const log = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // Get initial connection status
-    getConnectionStatus();
-    // Load saved sessions
-    loadSavedSessions();
-
-    // Establish port connection for real-time updates
     const port = browser.runtime.connect({ name: "popup" });
-
-    // Listen for port messages
-    const portMessageListener = (message: any) => {
-      switch (message.type) {
-        case "MESSAGE_RECEIVED":
-          loadMessages();
-          break;
-        case "MESSAGE_SENT":
-          loadMessages();
+    let activeRoom = "";
+    async function loadMessages() {
+      const requestedRoom = activeRoom;
+      try {
+        const response = await browser.runtime.sendMessage({
+          type: "GET_MESSAGES",
+        });
+        if (requestedRoom === activeRoom && response.messages)
+          setMessages(response.messages);
+      } catch {
+        setError("Couldn’t load messages.");
+      }
+    }
+    port.onMessage.addListener(({ type, payload }) => {
+      switch (type) {
+        case "ROOM_CHANGED":
+          activeRoom = payload.roomId || "";
+          setRoomId(activeRoom);
+          setConnected(payload.connected);
+          setMessages([]);
+          setDraft("");
+          setError("");
+          setShowRooms(false);
+          if (payload.roomId) loadMessages();
           break;
         case "CONNECTION_STATE_CHANGED":
-          console.log(
-            "Received connection state change via port:",
-            message.payload
-          );
-          updateConnectionStatus(message.payload.state);
+          setConnected(payload.state === "connected");
           break;
+        case "MESSAGE_RECEIVED":
+        case "MESSAGE_SENT":
         case "RTC_MESSAGE_RECEIVED":
-          handleIncomingMessage(message.payload);
-          break;
         case "RELAY_MESSAGE_RECEIVED":
-          handleIncomingMessage(message.payload);
-          break;
         case "PENDING_MESSAGE":
-          handleIncomingMessage(message.payload);
-          break;
-      }
-    };
-
-    port.onMessage.addListener(portMessageListener);
-
-    // Also listen for background messages (fallback)
-    const messageListener = (message: any) => {
-      switch (message.type) {
-        case "MESSAGE_RECEIVED":
           loadMessages();
           break;
-        case "MESSAGE_SENT":
-          loadMessages();
-          break;
-        case "CONNECTION_STATE_CHANGED":
-          console.log("Received connection state change:", message.payload);
-          updateConnectionStatus(message.payload.state);
-          break;
-        case "RTC_MESSAGE_RECEIVED":
-          handleIncomingMessage(message.payload);
-          break;
-        case "PENDING_MESSAGE":
-          handleIncomingMessage(message.payload);
-          break;
       }
-    };
-
-    browser.runtime.onMessage.addListener(messageListener);
-
-    return () => {
-      port.disconnect();
-      browser.runtime.onMessage.removeListener(messageListener);
-    };
+    });
+    return () => port.disconnect();
   }, []);
 
   useEffect(() => {
-    scrollToBottom();
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [messages]);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
-  const getConnectionStatus = async () => {
+  async function enter(action: Action, code: string) {
+    if (busy || !code || code.length > 6) return;
+    setBusy(action);
+    setError("");
     try {
-      const response = await browser.runtime.sendMessage({
-        type: "GET_CONNECTION_STATUS",
-      });
-      setConnectionStatus(response);
-
-      if (response.roomId) {
-        setRoomId(response.roomId);
-        setCurrentView("chat");
-        loadMessages();
-
-        console.log(
-          "Reconnecting to existing room:",
-          response.roomId,
-          "isInitiator:",
-          response.isInitiator
-        );
+      const payload = { roomId: code };
+      const type = action === "join" ? "JOIN_ROOM" : "CREATE_ROOM";
+      let result = await browser.runtime.sendMessage({ type, payload });
+      // A saved room may still be open on the other person's device.
+      if (action === "rejoin" && !result.roomId) {
+        result = await browser.runtime.sendMessage({
+          type: "JOIN_ROOM",
+          payload,
+        });
       }
-    } catch (error) {
-      console.error("Failed to get connection status:", error);
-    }
-  };
-
-  const loadMessages = async () => {
-    try {
-      const response = await browser.runtime.sendMessage({
-        type: "GET_MESSAGES",
-      });
-      if (response.messages) {
-        setMessages(response.messages);
-      }
-    } catch (error) {
-      console.error("Failed to load messages:", error);
-    }
-  };
-
-  const handleIncomingMessage = async (message: any) => {
-    console.log("Popup received message:", message);
-    // Immediately refresh messages when receiving any message
-    await loadMessages();
-  };
-
-  const updateConnectionStatus = (state: string) => {
-    console.log("App: Updating connection status to:", state);
-    setConnectionStatus((prev) => ({
-      ...prev,
-      connected: state === "connected",
-      connectionState: state,
-      status:
-        state === "connected"
-          ? "connected"
-          : state === "connecting"
-            ? "connecting"
-            : state === "disconnected" || state === "failed"
-              ? "disconnected"
-              : state,
-    }));
-  };
-
-  const createRoom = async (manualRoomId?: string) => {
-    setIsLoading(true);
-    try {
-      const response = await browser.runtime.sendMessage({
-        type: "CREATE_ROOM",
-        payload: { roomId: manualRoomId?.trim().toUpperCase() },
-      });
-      if (response.roomId) {
-        setRoomId(response.roomId);
-        setCurrentView("chat");
-        await loadMessages();
-        // Session is automatically saved by background script
-
-        console.log(
-          "Created room:",
-          response.roomId,
-          "WebRTC handled by background"
-        );
-      } else {
-        alert("Failed to create room: " + (response.error || "Unknown error"));
-      }
-    } catch (error) {
-      console.error("Failed to create room:", error);
-      alert("Failed to create room");
+      if (!result.success && !result.roomId)
+        setError(result.error || "Couldn’t open this room.");
+    } catch {
+      setError("Couldn’t reach Crocro. Try again.");
     } finally {
-      setIsLoading(false);
+      setBusy(null);
     }
-  };
-
-  const joinRoom = async () => {
-    if (!inputRoomId.trim()) {
-      alert("Please enter a room code");
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      const response = await browser.runtime.sendMessage({
-        type: "JOIN_ROOM",
-        payload: { roomId: inputRoomId.trim().toUpperCase() },
-      });
-
-      if (response.success) {
-        const roomIdToJoin = inputRoomId.trim().toUpperCase();
-        setRoomId(roomIdToJoin);
-        setCurrentView("chat");
-        await loadMessages();
-        // Session is automatically saved by background script
-
-        console.log(
-          "Joined room:",
-          roomIdToJoin,
-          "WebRTC handled by background"
-        );
-      } else {
-        alert("Failed to join room: " + (response.error || "Unknown error"));
-      }
-    } catch (error) {
-      console.error("Failed to join room:", error);
-      alert("Failed to join room");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const sendMessage = async () => {
-    if (!messageInput.trim()) return;
-
-    try {
-      const response = await browser.runtime.sendMessage({
-        type: "SEND_MESSAGE",
-        payload: { text: messageInput.trim() },
-      });
-
-      if (response.success) {
-        setMessageInput("");
-        // Immediately refresh messages after successful send
-        await loadMessages();
-      } else {
-        alert("Failed to send message: " + (response.error || "Unknown error"));
-      }
-    } catch (error) {
-      console.error("Failed to send message:", error);
-      alert("Failed to send message");
-    }
-  };
-
-  const leaveRoom = async () => {
-    try {
-      await browser.runtime.sendMessage({ type: "LEAVE_ROOM" });
-      setCurrentView("setup");
-      setRoomId("");
-      setInputRoomId("");
-      setCustomRoomId("");
-      setMessages([]);
-      setConnectionStatus({
-        connected: false,
-        roomId: null,
-        connectionState: "disconnected",
-      });
-    } catch (error) {
-      console.error("Failed to leave room:", error);
-    }
-  };
-
-  const copyRoomId = () => {
-    navigator.clipboard.writeText(roomId).then(() => {
-      // Could add a toast notification here
-    });
-  };
-
-  const loadSavedSessions = async () => {
-    try {
-      const response = await browser.runtime.sendMessage({
-        type: "GET_SESSIONS",
-      });
-      if (response.sessions) {
-        setSavedSessions(response.sessions);
-      }
-    } catch (error) {
-      console.error("Failed to load saved sessions:", error);
-    }
-  };
-
-  const deleteSession = async (roomIdToDelete: string) => {
-    try {
-      const response = await browser.runtime.sendMessage({
-        type: "DELETE_SESSION",
-        payload: { roomId: roomIdToDelete },
-      });
-      if (response.success) {
-        // Refresh the sessions list
-        await loadSavedSessions();
-      } else {
-        alert("Failed to delete session");
-      }
-    } catch (error) {
-      console.error("Failed to delete session:", error);
-      alert("Failed to delete session");
-    }
-  };
-
-  const rejoinSession = async (roomIdToRejoin: string) => {
-    setIsLoading(true);
-    try {
-      // First try CREATE_ROOM since we're reconnecting to a known room
-      console.log("Attempting to rejoin room with CREATE_ROOM:", roomIdToRejoin);
-      const createResponse = await browser.runtime.sendMessage({
-        type: "CREATE_ROOM",
-        payload: { roomId: roomIdToRejoin },
-      });
-
-      if (createResponse.roomId) {
-        setRoomId(createResponse.roomId);
-        setCurrentView("chat");
-        await loadMessages();
-        console.log("Successfully rejoined room via CREATE_ROOM");
-        return;
-      }
-
-      // If CREATE_ROOM fails, try JOIN_ROOM as fallback
-      console.log("CREATE_ROOM failed, trying JOIN_ROOM as fallback");
-      const joinResponse = await browser.runtime.sendMessage({
-        type: "JOIN_ROOM",
-        payload: { roomId: roomIdToRejoin },
-      });
-
-      if (joinResponse.success) {
-        setRoomId(roomIdToRejoin);
-        setCurrentView("chat");
-        await loadMessages();
-        console.log("Successfully rejoined room via JOIN_ROOM fallback");
-      } else {
-        const createError = createResponse.error || "Unknown error";
-        const joinError = joinResponse.error || "Unknown error";
-        alert(`Failed to rejoin room.\nCreate attempt: ${createError}\nJoin attempt: ${joinError}`);
-      }
-    } catch (error) {
-      console.error("Failed to rejoin room:", error);
-      alert("Failed to rejoin room: " + error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // const copyShareLink = () => {
-  //   const link = `${window.location.origin}/join/${roomId}`
-  //   navigator.clipboard.writeText(link).then(() => {
-  //     // Could add a toast notification here
-  //   })
-  // }
-
-  const formatTime = (timestamp: number) => {
-    return new Date(timestamp).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  };
-
-  const copyMessageText = (text: string, messageId: string) => {
-    navigator.clipboard.writeText(text).then(() => {
-      setCopiedMessageId(messageId);
-      setTimeout(() => {
-        setCopiedMessageId(null);
-      }, 1500);
-    });
-  };
-
-  const handleKeyPress = (event: React.KeyboardEvent) => {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      sendMessage();
-    }
-  };
-
-  if (currentView === "rooms") {
-    return (
-      <div className="app">
-        <div className="header">
-          <div className="header-content">
-            <button
-              className="btn btn-back"
-              onClick={() => setCurrentView("setup")}
-            >
-              ← Back
-            </button>
-            <div className="header-title">
-              <h1 className="title">My Rooms</h1>
-              <p className="subtitle">Rejoin or manage your rooms</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="rooms-content">
-          {savedSessions.length === 0 ? (
-            <div className="empty-state">
-              <p>No saved sessions yet</p>
-              <p className="help-text">Create or join a room to see it here</p>
-            </div>
-          ) : (
-            <div className="rooms-list">
-              {savedSessions
-                .sort((a, b) => b.createdAt - a.createdAt)
-                .map((session) => (
-                  <div key={session.roomId} className="room-item">
-                    <div className="room-info">
-                      <div className="room-id">Room: {session.roomId}</div>
-                      <div className="room-meta">
-                        {session.type === "creator" ? "Created" : "Joined"} on{" "}
-                        {new Date(session.createdAt).toLocaleDateString()}
-                        {session.peerDisplayName && (
-                          <div>With: {session.peerDisplayName}</div>
-                        )}
-                      </div>
-                    </div>
-                    <div className="room-actions">
-                      <button
-                        className="btn btn-primary btn-small"
-                        onClick={() => rejoinSession(session.roomId)}
-                        disabled={isLoading}
-                      >
-                        {isLoading ? "Joining..." : "Rejoin"}
-                      </button>
-                      <button
-                        className="btn btn-danger btn-small"
-                        onClick={() => deleteSession(session.roomId)}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                ))}
-            </div>
-          )}
-        </div>
-      </div>
-    );
   }
 
-  if (currentView === "setup") {
+  async function toggleRooms() {
+    setError("");
+    if (!showRooms) {
+      try {
+        const result = await browser.runtime.sendMessage({
+          type: "GET_SESSIONS",
+        });
+        setSessions(result.sessions);
+      } catch {
+        setError("Couldn’t load saved rooms.");
+        return;
+      }
+    }
+    setShowRooms(!showRooms);
+  }
+
+  async function deleteSession(id: string) {
+    if (!confirm(`Delete room ${id} and its messages from this browser?`))
+      return;
+    try {
+      const result = await browser.runtime.sendMessage({
+        type: "DELETE_SESSION",
+        payload: { roomId: id },
+      });
+      if (!result.success) throw new Error();
+      setSessions((list) => list.filter((session) => session.roomId !== id));
+      setError("");
+    } catch {
+      setError("Couldn’t delete this room.");
+    }
+  }
+
+  async function sendMessage() {
+    if (!draft.trim() || !connected) return;
+    try {
+      const result = await browser.runtime.sendMessage({
+        type: "SEND_MESSAGE",
+        payload: { text: draft },
+      });
+      if (result.success) {
+        setDraft((value) => (value === draft ? "" : value));
+        setError("");
+      } else {
+        setError(result.error || "Couldn’t send message.");
+      }
+    } catch {
+      setError("Couldn’t send message.");
+    }
+  }
+
+  async function leaveRoom() {
+    try {
+      const result = await browser.runtime.sendMessage({ type: "LEAVE_ROOM" });
+      if (!result.success) throw new Error();
+    } catch {
+      setError("Couldn’t leave the room.");
+    }
+  }
+
+  async function copy(text: string, id: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(id);
+      setTimeout(() => setCopied(""), 1500);
+    } catch {
+      setError("Couldn’t copy to the clipboard.");
+    }
+  }
+
+  const close = onClose && (
+    <button className="icon-button" aria-label="Close Crocro" onClick={onClose}>
+      <Icon name="close" />
+    </button>
+  );
+  const alert = error && (
+    <p className="error" role="alert">
+      {error}
+    </p>
+  );
+
+  if (roomId) {
     return (
-      <div className="app">
-        <div className="header">
-          <div className="header-content">
-            <div className="header-title">
-              <h1 className="title">Crocro Chat</h1>
-              <p className="subtitle">Private messaging between CC and Roro</p>
+      <div className="app chat">
+        <header>
+          <img src={logo} alt="Crocro" />
+          <div className="room-title">
+            <button onClick={() => copy(roomId, "room")} title="Copy room code">
+              {roomId} <Icon name={copied === "room" ? "check" : "copy"} />
+            </button>
+            <p className={connected ? "online" : "waiting"} role="status">
+              {connected ? "Connected" : "Waiting to connect"}
+            </p>
+          </div>
+          {onClose && (
+            <button
+              className="share"
+              onClick={() =>
+                copy(
+                  location.origin +
+                    location.pathname +
+                    "#crocro-join:" +
+                    encodeURIComponent(roomId),
+                  "link",
+                )
+              }
+            >
+              {copied === "link" ? "Copied" : "Copy link"}
+            </button>
+          )}
+          <button className="nav" onClick={leaveRoom}>
+            <Icon name="leave" /> Leave
+          </button>
+          {close}
+        </header>
+        <div
+          className="messages"
+          ref={log}
+          role="log"
+          aria-label="Chat messages"
+        >
+          {!messages.length && (
+            <div className="empty">
+              <PaperPlane />
+              <h2>{connected ? "Say hello!" : "Your room is ready"}</h2>
+              <p>
+                {connected
+                  ? "Send your first message below."
+                  : "Share this code to start chatting."}
+              </p>
+              {!connected && (
+                <button
+                  className="secondary"
+                  onClick={() => copy(roomId, "room")}
+                >
+                  {roomId} <Icon name={copied === "room" ? "check" : "copy"} />
+                </button>
+              )}
             </div>
-            <button
-              className="hamburger-menu"
-              onClick={() => setCurrentView("rooms")}
-              title="My Rooms"
-            >
-              <div className="hamburger-line"></div>
-              <div className="hamburger-line"></div>
-              <div className="hamburger-line"></div>
-            </button>
-          </div>
+          )}
+          {messages.map((message) => (
+            <div key={message.id} className={`message ${message.from}`}>
+              <div className="bubble">
+                {message.text}
+                <button
+                  className="copy"
+                  aria-label="Copy message"
+                  title="Copy message"
+                  onClick={() => copy(message.text, message.id)}
+                >
+                  <Icon name={copied === message.id ? "check" : "copy"} />
+                </button>
+              </div>
+              <div className="meta">
+                {new Date(message.timestamp).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+                {message.from === "self" && (
+                  <span>
+                    {message.read ? "✓✓" : message.delivered ? "✓" : "◷"}
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
-
-        <div className="setup-content">
-          {/* <div className="setup-section">
-            <button
-              className="btn btn-primary btn-large"
-              onClick={() => createRoom()}
-              disabled={isLoading}
-            >
-              {isLoading ? "Creating..." : "Create New Room"}
-            </button>
-          </div>
-
-          <div className="divider">
-            <span>or</span>
-          </div> */}
-
-          <div className="setup-section">
-            <input
-              type="text"
-              placeholder="Custom room code (optional)"
-              value={customRoomId}
-              onChange={(e) => setCustomRoomId(e.target.value.toUpperCase())}
-              className="input"
-              maxLength={6}
-              onKeyDown={(e) => e.key === "Enter" && createRoom(customRoomId)}
-            />
-            <button
-              className="btn btn-primary btn-large"
-              onClick={() => createRoom(customRoomId)}
-              disabled={isLoading}
-            >
-              {isLoading ? "Creating..." : "Create New Room"}
-            </button>
-          </div>
-
-          <div className="divider">
-            <span>or</span>
-          </div>
-
-          <div className="setup-section">
-            <input
-              type="text"
-              placeholder="Enter room code to join"
-              value={inputRoomId}
-              onChange={(e) => setInputRoomId(e.target.value.toUpperCase())}
-              className="input"
-              maxLength={6}
-              onKeyDown={(e) => e.key === "Enter" && joinRoom()}
-            />
-            <button
-              className="btn btn-secondary"
-              onClick={joinRoom}
-              disabled={isLoading || !inputRoomId.trim()}
-            >
-              {isLoading ? "Joining..." : "Join Room"}
-            </button>
-          </div>
-        </div>
-
-        <div className="footer">
-          <p className="help-text">
-            Create a room to get started, or enter a code to join an existing
-            room.
-          </p>
-        </div>
+        {alert}
+        <form
+          className="composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            sendMessage();
+          }}
+        >
+          <textarea
+            aria-label="Message"
+            title="Shift+Enter for a new line, Enter to send"
+            rows={Math.min(5, draft.split("\n").length)}
+            placeholder="Type a message…"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key !== "Enter" ||
+                event.shiftKey ||
+                event.nativeEvent.isComposing
+              )
+                return;
+              event.preventDefault();
+              if (!event.repeat) event.currentTarget.form?.requestSubmit();
+            }}
+            disabled={!connected}
+          />
+          <button
+            className="primary"
+            aria-label="Send message"
+            disabled={!draft.trim() || !connected}
+          >
+            <Icon name="send" />
+          </button>
+        </form>
       </div>
     );
   }
 
   return (
     <div className="app">
-      <div className="chat-header">
-        <div className="room-info">
-          <div className="room-id" onClick={copyRoomId} title="Click to copy">
-            Room: {roomId}
-          </div>
-          <div
-            className={`connection-status ${connectionStatus.connected ? "connected" : "disconnected"}`}
-          >
-            {connectionStatus.status === "connected"
-              ? "Connected"
-              : connectionStatus.status === "connecting"
-                ? "Connecting..."
-                : "Disconnected"}
-          </div>
-        </div>
-        <button className="btn btn-small" onClick={leaveRoom}>
-          Leave
+      <header>
+        <img src={logo} alt="" />
+        <h1>Crocro</h1>
+        <button className="nav" onClick={toggleRooms} disabled={!!busy}>
+          <Icon name={showRooms ? "home" : "history"} />{" "}
+          {showRooms ? "Home" : "My rooms"}
         </button>
-      </div>
-
-      <div className="messages-container">
-        <div className="messages">
-          {messages.map((message) => (
-            <div
-              key={message.id}
-              className={`message ${message.from === "self" ? "message-self" : "message-peer"}`}
-            >
-              <div className="message-bubble">
-                <div className="message-content">{message.text}</div>
-                <button
-                  className={`copy-button ${copiedMessageId === message.id ? 'copied' : ''}`}
-                  onClick={() => copyMessageText(message.text, message.id)}
-                  title="Copy message"
-                >
-                  {copiedMessageId === message.id ? '✓' : '📋'}
-                </button>
-              </div>
-              <div className="message-meta">
-                {formatTime(message.timestamp)}
-                {message.from === "self" && (
-                  <span className="delivery-status">
-                    {message.read ? "✓✓" : message.delivered ? "✓" : "⏱"}
-                  </span>
+        {close}
+      </header>
+      {showRooms ? (
+        <main className="rooms">
+          <h2>My rooms</h2>
+          {!sessions.length && (
+            <div className="empty">
+              <PaperPlane />
+              <h3>No saved rooms yet</h3>
+              <p>Rooms you join or create will appear here.</p>
+            </div>
+          )}
+          {sessions.map((session) => (
+            <div key={session.roomId} className="session">
+              <div>
+                <h3>{session.roomId}</h3>
+                <p>
+                  {session.type === "creator" ? "Created" : "Joined"}{" "}
+                  {new Date(session.createdAt).toLocaleDateString()}
+                </p>
+                {session.peerDisplayName && (
+                  <p>With {session.peerDisplayName}</p>
                 )}
               </div>
+              <button
+                className="secondary"
+                onClick={() => enter("rejoin", session.roomId)}
+                disabled={!!busy}
+              >
+                Rejoin
+              </button>
+              <button
+                className="icon-button"
+                aria-label={`Delete room ${session.roomId}`}
+                title="Delete room"
+                onClick={() => deleteSession(session.roomId)}
+                disabled={!!busy}
+              >
+                <Icon name="trash" />
+              </button>
             </div>
           ))}
-          <div ref={messagesEndRef} />
-        </div>
-      </div>
-
-      <div className="message-input-container">
-        <input
-          type="text"
-          placeholder="Type a message..."
-          value={messageInput}
-          onChange={(e) => setMessageInput(e.target.value)}
-          onKeyDown={handleKeyPress}
-          className="message-input"
-          disabled={!connectionStatus.connected}
-        />
-        <button
-          className="btn btn-primary"
-          onClick={sendMessage}
-          disabled={!messageInput.trim() || !connectionStatus.connected}
-        >
-          Send
-        </button>
-      </div>
+        </main>
+      ) : (
+        <main className="setup" onInput={() => setError("")}>
+          <RoomForm action="join" busy={busy} enter={enter} />
+          <div className="divider">or</div>
+          <RoomForm action="create" busy={busy} enter={enter} />
+        </main>
+      )}
+      {alert || (
+        <footer>
+          <Icon name="lock" /> Private chat for CC &amp; Roro
+        </footer>
+      )}
     </div>
   );
-};
-
-export default App;
+}

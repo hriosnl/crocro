@@ -21,14 +21,15 @@ try {
     if (event.type === 'peer-joined') connections++
   }
   const start = performance.now()
-  const room = await a.createRoom()
+  const room = await a.createRoom(crypto.randomUUID().slice(0, 6).toUpperCase())
   await b.joinRoom(room)
   await until(() => connections === 1)
   console.log('Two peers joined in', Math.round(performance.now() - start), 'ms')
   await assert.rejects(third.joinRoom(room), /full/)
   await assert.rejects(third.createRoom(room), /exists/)
   const send = text => a.sendRelayMessage({ id: crypto.randomUUID(), text, timestamp: Date.now() })
-  assert.ok(send('before'))
+  const paragraphs = 'First line\nSecond line\n\nNext paragraph'
+  assert.ok(send(paragraphs))
   await until(() => received.length === 1)
   await delay(Number(process.env.IDLE_MS || 25000))
   const idle = performance.now()
@@ -45,7 +46,7 @@ try {
   await until(() => connections === 3)
   assert.ok(send('after both reconnect'))
   await until(() => received.length === 4)
-  assert.deepEqual(received, ['before', 'after idle', 'after reconnect', 'after both reconnect'])
+  assert.deepEqual(received, [paragraphs, 'after idle', 'after reconnect', 'after both reconnect'])
   console.log('Room limits and reconnects passed')
 } finally {
   for (const client of [a, b, third]) client.disconnect()

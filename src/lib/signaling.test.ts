@@ -33,6 +33,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('requires a room code before opening a socket', async () => {
+  vi.stubGlobal('WebSocket', TestSocket)
+  const client = new SignalingClient('wss://example.invalid')
+  for (const code of ['', '   ', 'TOOLONG']) {
+    await expect(client.createRoom(code)).rejects.toThrow(/room code/)
+    await expect(client.joinRoom(code)).rejects.toThrow(/room code/)
+  }
+  expect(sockets).toHaveLength(0)
+})
+
 it('rejoins before resuming relay traffic and cancels retries when leaving', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('WebSocket', TestSocket)

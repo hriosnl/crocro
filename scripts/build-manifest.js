@@ -19,6 +19,7 @@ function buildManifest(browser) {
   }
   
   const mergedManifest = { ...baseManifest, ...browserSpecific }
+  mergedManifest.action.default_icon = mergedManifest.icons
   
   writeFileSync(
     resolve(__dirname, '../src/manifest.json'),
